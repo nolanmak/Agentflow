@@ -697,6 +697,7 @@ function paintSettings() {
     $(`${side}Provider`).value = settings[side].provider;
     $(`${side}Model`).value = settings[side].model;
   }
+  $("sttLanguage").value = settings.stt.language || "";
   $("ttsVoice").value = settings.tts.voice || "";
   $("ttsSpeed").value = String(settings.tts.speed ?? 1);
   $("routerUrl").value = settings.routerUrl;
@@ -861,6 +862,7 @@ $("settingsForm").onsubmit = async (e) => {
         stt: {
           provider: $("sttProvider").value,
           model: $("sttModel").value,
+          language: $("sttLanguage").value,
           baseUrl: $("localWhisperUrl").value,
         },
         tts: {

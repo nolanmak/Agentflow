@@ -5,6 +5,7 @@ import {
   isProvider,
   parseSettings,
   playbackSpeed,
+  speechLanguage,
   parseJob,
   list,
 } from "../public/contracts.js";
@@ -73,7 +74,10 @@ export class Settings {
             "invalid_provider",
             "Local Kokoro supports speech output only",
           );
+        const language =
+          side === "stt" ? speechLanguage(c.language) : undefined;
         next[side] = {
+          ...(language ? { language } : {}),
           ...(c.provider === "local-whisper"
             ? { baseUrl: localWhisperUrl(c.baseUrl) }
             : c.provider === "local-kokoro"

@@ -1,6 +1,7 @@
 import { localFetch } from "./local-http.js";
 import { normalizeLocalAudio } from "./local-audio.js";
 import {
+  errorCode,
   record,
   localWhisperUrl,
   localKokoroUrl,
@@ -85,13 +86,24 @@ function config(c: SpeechConfig, key: string) {
         : {};
   return { base, headers };
 }
+/** What the caller sees when a request or its body fails: canceled by them, too slow, or gone. */
+function transportFailure(e: unknown, signal: AbortSignal | undefined) {
+  if (signal?.aborted) return failure("canceled", "Request aborted");
+  if (e instanceof Error && e.name === "TimeoutError")
+    return failure("timeout", "Speech provider timed out. Try again.", 504);
+  return failure(
+    "provider_unavailable",
+    "Speech provider is unreachable or the connection was lost",
+    502,
+  );
+}
 async function request(
   url: string,
   options: RequestInit,
   signal: AbortSignal | undefined,
   fetcher: Fetcher,
 ) {
-  signal?.throwIfAborted();
+  if (signal?.aborted) throw failure("canceled", "Request aborted");
   let r;
   try {
     r = await fetcher(url, {
@@ -102,12 +114,7 @@ async function request(
         : AbortSignal.timeout(60000),
     });
   } catch (e) {
-    if (signal?.aborted) throw failure("canceled", "Request aborted");
-    throw failure(
-      "provider_unavailable",
-      "Speech provider is unreachable or timed out",
-      502,
-    );
+    throw transportFailure(e, signal);
   }
   if (!r.ok) {
     await r.body?.cancel();
@@ -161,14 +168,20 @@ export async function transcribe(
     );
     body.append("response_format", "json");
     body.append("temperature", "0");
+    if (c.language) body.append("language", c.language);
   } else if (c.provider === "deepgram") {
-    url = `${base}/v1/listen?model=${encodeURIComponent(c.model)}&smart_format=true`;
+    url = `${base}/v1/listen?model=${encodeURIComponent(c.model)}&smart_format=true${c.language ? `&language=${encodeURIComponent(c.language)}` : ""}`;
     headers["Content-Type"] = mime;
     body = new Uint8Array(audio);
   } else {
     url = `${base}/v1/${c.provider === "elevenlabs" ? "speech-to-text" : "audio/transcriptions"}`;
     body = new FormData();
     body.append(c.provider === "elevenlabs" ? "model_id" : "model", c.model);
+    if (c.language)
+      body.append(
+        c.provider === "elevenlabs" ? "language_code" : "language",
+        c.language,
+      );
     body.append(
       "file",
       new Blob([new Uint8Array(audio)], { type: mime }),
@@ -181,7 +194,7 @@ export async function transcribe(
     signal,
     fetcher,
   );
-  let payload: unknown;
+  let payload: string;
   if (c.provider === "local-whisper") {
     const reader = r.body?.getReader();
     if (!reader)
@@ -207,17 +220,22 @@ export async function transcribe(
         chunks.push(value);
       }
       payload = Buffer.concat(chunks).toString("utf8");
+    } catch (e) {
+      throw errorCode(e) === "malformed_response"
+        ? e
+        : transportFailure(e, signal);
     } finally {
       await reader.cancel().catch(() => {});
     }
-  }
+  } else
+    try {
+      payload = await r.text();
+    } catch (e) {
+      throw transportFailure(e, signal);
+    }
   let data: Record<string, unknown>;
   try {
-    data = record(
-      c.provider === "local-whisper"
-        ? JSON.parse(String(payload))
-        : await r.json(),
-    );
+    data = record(JSON.parse(payload));
   } catch {
     throw failure(
       "malformed_response",
@@ -243,7 +261,7 @@ export async function transcribe(
       "Speech provider returned no valid transcript",
       502,
     );
-  signal?.throwIfAborted();
+  if (signal?.aborted) throw failure("canceled", "Request aborted");
   return { text: text.trim() };
 }
 export async function synthesize(
@@ -321,6 +339,8 @@ export async function synthesize(
         throw failure("too_large", "Speech output exceeded 24 MB");
       chunks.push(Buffer.from(value));
     }
+  } catch (e) {
+    throw errorCode(e) === "too_large" ? e : transportFailure(e, signal);
   } finally {
     await reader.cancel().catch(() => {});
   }
@@ -330,7 +350,7 @@ export async function synthesize(
       "Speech provider returned empty audio",
       502,
     );
-  signal?.throwIfAborted();
+  if (signal?.aborted) throw failure("canceled", "Request aborted");
   const audio = Buffer.concat(chunks);
   if (c.provider === "local-kokoro" && !validWav(audio))
     throw failure(

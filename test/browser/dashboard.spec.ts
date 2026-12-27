@@ -760,3 +760,29 @@ test("failed speech keeps the error and explicit replay retries ordered sentence
   ]);
   expect(turns).toBe(1);
 });
+test("listening language is saved, shown again and sent with the recording's settings", async ({
+  page,
+}) => {
+  await mock(page);
+  let snapshot: string | undefined;
+  await page.route("**/api/transcribe", async (route) => {
+    snapshot = route.request().headers()["x-agentflow-stt"];
+    await route.fulfill({ json: { text: "" } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Native sync test/ }).click();
+  await page.locator("#settingsButton").click();
+  await expect(page.getByLabel("Language")).toHaveValue("");
+  await page.getByLabel("Language").fill("fr");
+  await page.getByRole("button", { name: "Save preferences" }).click();
+  await page.locator("#settingsButton").click();
+  await expect(page.getByLabel("Language")).toHaveValue("fr");
+  await page.locator("#closeSettings").click();
+  await page.locator("#handsfree").uncheck();
+  await page.locator("#talk").click();
+  await expect(page.locator("#state")).toHaveText("Listening");
+  await page.waitForTimeout(300);
+  await page.locator("#talk").click();
+  await expect.poll(() => snapshot).toBeTruthy();
+  expect(JSON.parse(snapshot!).stt.language).toBe("fr");
+});

@@ -13,6 +13,8 @@ export interface SpeechConfig {
   voice?: string;
   baseUrl?: string;
   speed?: number;
+  /** Spoken language for transcription, such as "en" or "pt-BR". Unset means automatic. */
+  language?: string;
 }
 export interface SettingsValue {
   stt: SpeechConfig;
@@ -142,11 +144,26 @@ export function playbackSpeed(value: unknown): number {
     });
   return value;
 }
+/** Empty means automatic detection. */
+export function speechLanguage(value: unknown): string | undefined {
+  const code = typeof value === "string" ? value.trim() : value;
+  if (code === undefined || code === "") return undefined;
+  if (
+    typeof code !== "string" ||
+    !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(code)
+  )
+    throw Object.assign(
+      Error("Use a language code such as en, fr or pt-BR, or leave it empty"),
+      { code: "invalid_configuration", status: 400 },
+    );
+  return code;
+}
 export function parseSettings(value: unknown): SettingsValue {
   const r = record(value);
   function side(value: unknown): SpeechConfig {
     const c = record(value);
     if (!isProvider(c.provider)) throw Error("Invalid provider");
+    const language = speechLanguage(c.language);
     return {
       provider: c.provider,
       model: string(c.model),
@@ -156,6 +173,7 @@ export function parseSettings(value: unknown): SettingsValue {
           ? { baseUrl: localKokoroUrl(c.baseUrl) }
           : {}),
       ...(typeof c.voice === "string" ? { voice: c.voice } : {}),
+      ...(language ? { language } : {}),
     };
   }
   if (record(r.tts).provider === "local-whisper")
