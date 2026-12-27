@@ -70,6 +70,15 @@ Already-running external **Claude** sessions do not yet have a verified equivale
 
 The transcript preview shows the last 40 readable native messages with original timestamps. It is not fed back as a replacement for native context. Native compaction/context limits still apply.
 
+### What each kind of session supports
+
+| Session                                          | Voice and typed input                                                    | Live terminal in the dashboard | Spoken replies            | Checked live                     |
+| ------------------------------------------------ | ------------------------------------------------------------------------ | ------------------------------ | ------------------------- | -------------------------------- |
+| Codex, started with `agentflow run codex`        | yes                                                                      | yes                            | yes                       | yes                              |
+| Claude Code, started with `agentflow run claude` | yes                                                                      | yes                            | yes                       | normal use, by the project owner |
+| Codex, already running elsewhere                 | yes, through `codex queue`                                               | history only                   | yes                       | yes                              |
+| Claude Code, already running elsewhere           | no; reopen it with `agentflow run claude --resume ID` after you close it | history only                   | replies you ask to replay | not applicable                   |
+
 ## Speech providers
 
 With a Deepgram key configured, Speech & settings provides 41 named Aura-2 English voices, a Preview voice button, and playback-speed choices from 0.75× through 2×. Select a voice and speed, preview them without saving, then Save preferences. Helena is the default for new configurations; saved preferences are retained. For ElevenLabs, **Load my ElevenLabs voices** lists the voices your account can use, or enter a voice ID by hand.
@@ -104,7 +113,7 @@ Ask: **“Use Agentflow to read your answer aloud at 2× speed.”** The `speak`
 ```sh
 npm test
 npm run typecheck
-npm run test:e2e               # starts isolated test server; mocked speech/agent API
+npm run test:e2e               # starts isolated test server; mocked speech/agent API, plus accessibility checks
 node dist/scripts/live-pipeline.js # opt-in paid Deepgram + disposable native Codex
 npm run test:live             # opt-in real speech and native Codex queue checks
 node dist/scripts/live-speech.js --provider openai # opt-in, paid: one provider round trip
@@ -117,6 +126,23 @@ The provider check prints `PASSED`, `FAILED` or `UNVERIFIED` with the models and
 Handwritten application, browser, scripts, and tests are strict TypeScript. `npm run build` emits JavaScript and source maps under ignored `dist/`; Node runs those compiled files without TypeScript tooling. `npm run dev` builds and starts the service. CI uses Node 26.5.1 and runs typecheck, compiled unit/integration tests, and Playwright.
 
 For existing installations, see [the compiled-entrypoint migration](docs/TYPESCRIPT.md). Agentflow is released under the [MIT License](LICENSE). The public-release privacy review and the owner-accepted historical identity metadata are documented in [PRIVACY.md](docs/PRIVACY.md).
+
+## Troubleshooting
+
+Start with `agentflow status`. It names most of what can be wrong.
+
+| You see                                                  | Do this                                                                                                                                                    |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Port 4317 is already in use**                          | Another program, or a second Agentflow, has it. `lsof -nP -iTCP:4317 -sTCP:LISTEN` shows which. Agentflow never stops it for you.                          |
+| **Disconnected** in the dashboard                        | The local service stopped answering. `agentflow service start`, or see `~/Library/Logs/Agentflow/error.log`. The page picks up a turn already sent.        |
+| **Microphone access was denied**                         | Allow the microphone for `127.0.0.1` in the browser's site settings, and for the browser in System Settings → Privacy & Security → Microphone.             |
+| **unauthorized**, **quota exceeded** or **rate limited** | The provider refused the request. Check the key or plan in Speech & settings, then **Retry my recording** or **Replay**. The agent turn is not sent again. |
+| **invalid voice** or **invalid model**                   | Choose another in Speech & settings. For ElevenLabs, **Load my ElevenLabs voices** lists yours.                                                            |
+| A selected 9Router is offline or lists no models         | Start or configure the router, or choose a direct provider. Direct providers never depend on it.                                                           |
+| Nothing is heard                                         | Click **Test voice** once: browsers block audio until you interact with the page.                                                                          |
+| The agent waits and nothing happens                      | It may be asking for permission. Open its live terminal and answer there.                                                                                  |
+
+To stop Agentflow starting at login, run `agentflow service uninstall`. Your sessions, settings and keys stay. Delete keys in Speech & settings, and settings by removing `~/.config/agentflow`.
 
 ## Contributing and support
 
