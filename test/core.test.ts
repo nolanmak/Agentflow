@@ -14,6 +14,16 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const key = "SENTINEL_SECRET";
+// A turn is over once it has left `active` and its final state is on disk. A fixed sleep raced
+// that write on slow CI disks, so the "rebooted" Jobs sometimes read the state from before it.
+async function settled(jobs: Jobs) {
+  const deadline = Date.now() + 10_000;
+  while (jobs.active.size) {
+    if (Date.now() > deadline) throw Error("Turn did not finish");
+    await new Promise((r) => setTimeout(r, 1));
+  }
+  await jobs.write;
+}
 for (const provider of [
   "deepgram",
   "openai",
@@ -213,7 +223,7 @@ test("jobs deduplicate IDs and serialize writers; completion persists", async ()
     /busy/i,
   );
   finish();
-  await new Promise((r) => setTimeout(r, 30));
+  await settled(jobs);
   assert.equal(jobs.get(a.id).status, "complete");
   const reboot = new Jobs(dir, async () => {
     throw Error("duplicate");
@@ -238,7 +248,7 @@ test("operation retries survive native session ID resolution without a duplicate
     cwd: dir,
   };
   await jobs.start(input);
-  await new Promise((r) => setTimeout(r, 30));
+  await settled(jobs);
   assert.equal((await jobs.start(input)).sessionId, "native-id");
   assert.equal(calls, 1);
   const reboot = new Jobs(dir, async () => {
