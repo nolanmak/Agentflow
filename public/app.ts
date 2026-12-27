@@ -11,7 +11,7 @@ import {
   parseVoices,
 } from "./contracts.js";
 import { deepgramVoices, deepgramVoice } from "./deepgram-voices.js";
-import { sentences, speechChunks, VoiceGate } from "./voice.js";
+import { sentences, SpokenText, speechChunks, VoiceGate } from "./voice.js";
 import { element as $ } from "./dom.js";
 import {
   errorMessage,
@@ -84,6 +84,19 @@ let nativeSocket: WebSocket | undefined,
   nativeFit: FitAddon,
   historySignature = "",
   historyPolling = false;
+/** The recording a failed transcription left behind: in memory only, for one deliberate retry. */
+let heldRecording: Blob | null = null;
+function holdRecording(blob: Blob | null) {
+  heldRecording = blob;
+  $("retryRecording").hidden = !blob;
+}
+class Disconnected extends Error {
+  constructor() {
+    super(
+      "Agentflow’s local service isn’t responding. Run agentflow service status.",
+    );
+  }
+}
 interface ApiOptions {
   method?: string;
   body?: unknown;
@@ -113,6 +126,8 @@ async function api<T = Record<string, unknown>>(
           ? body
           : JSON.stringify(body),
     signal,
+  }).catch((e) => {
+    throw signal?.aborted ? e : new Disconnected();
   });
   if (!r.ok) {
     let d;
@@ -138,7 +153,7 @@ function state(label: string, detail: string, kind = "idle") {
   $("orb").dataset.state = kind;
   $("end").disabled = !call && !currentJob && kind !== "speaking";
   $("interrupt").disabled =
-    !call && !currentJob && !audio && kind !== "speaking";
+    !call && !currentJob && !audio && !["speaking", "thinking"].includes(kind);
   $("talk").textContent = recording
     ? "■ Send recording"
     : call
@@ -148,7 +163,11 @@ function state(label: string, detail: string, kind = "idle") {
 function report(e: unknown) {
   if (e instanceof Error && e.name === "AbortError") return;
   notice(errorMessage(e));
-  state("Let’s try that again", errorMessage(e), "error");
+  state(
+    e instanceof Disconnected ? "Disconnected" : "Let’s try that again",
+    errorMessage(e),
+    "error",
+  );
 }
 function message(
   role: HistoryMessage["role"],
@@ -220,6 +239,7 @@ async function refresh() {
 }
 async function select(s: SessionSummary) {
   await stop();
+  holdRecording(null);
   nativeSocket?.close();
   nativeTerm?.dispose();
   nativeTerm = null;
@@ -260,6 +280,10 @@ async function select(s: SessionSummary) {
       notice("Session selected. History preview: " + errorMessage(e));
     }
   }
+}
+function speakReply(reply: string, g: number) {
+  const filter = new SpokenText();
+  for (const s of sentences(reply, true).ready) queueSpeech(filter.next(s), g);
 }
 function queueSpeech(text: string, g: number) {
   for (const chunk of speechChunks(text)) queueSpeechChunk(chunk, g);
@@ -347,13 +371,27 @@ async function send(text: string) {
       sessionId: selected.id,
     }),
   );
-  let spoken = 0;
+  let spoken = 0,
+    lost = false;
+  const filter = new SpokenText();
   try {
     while (g === generation) {
-      const j = await api("/jobs/" + job.id, parseJob, {
-        signal: aborter.signal,
-      });
+      let j: Job;
+      try {
+        j = await api("/jobs/" + job.id, parseJob, { signal: aborter.signal });
+      } catch (e) {
+        if (!(e instanceof Disconnected) || g !== generation) throw e;
+        // The turn was accepted, so wait for the service instead of losing or repeating it.
+        lost = true;
+        state("Disconnected", errorMessage(e), "error");
+        await new Promise((r) => setTimeout(r, 1000));
+        continue;
+      }
       if (g !== generation) return;
+      if (lost) {
+        lost = false;
+        state("Thinking", "Reconnected to your agent’s turn.", "thinking");
+      }
       if (j.sessionId !== selected.id) {
         selected.id = j.sessionId;
         selected.managed = true;
@@ -380,7 +418,7 @@ async function send(text: string) {
         (j.reply || "").slice(spoken),
         !["running", "approval"].includes(j.status),
       );
-      for (const s of chunk.ready) queueSpeech(s, g);
+      for (const s of chunk.ready) queueSpeech(filter.next(s), g);
       spoken = (j.reply || "").length - chunk.rest.length;
       if (!["running", "approval"].includes(j.status)) {
         lastReply = j.reply || "";
@@ -422,10 +460,11 @@ function releaseMic() {
     audioContext = null;
   }
 }
-async function stop() {
+/** Audio stops at once. True unless a running turn did not confirm that it was canceled. */
+async function stop(): Promise<boolean> {
   stopPreview();
   const job = currentJob;
-  generation++;
+  const g = ++generation;
   call = false;
   aborter?.abort();
   if (audio) {
@@ -438,12 +477,58 @@ async function stop() {
   currentJob = null;
   sessionStorage.removeItem("agentflow.job");
   $("approval").hidden = true;
+  let confirmed = true;
   if (job)
     await api("/jobs/" + job + "/cancel", record, {
       method: "POST",
       body: {},
-    }).catch(() => {});
-  state("Ready when you are", "Start a conversation whenever you’re ready.");
+    }).catch(() => {
+      confirmed = false;
+    });
+  // Something newer may have started while the cancel was on its way.
+  if (g === generation)
+    state("Ready when you are", "Start a conversation whenever you’re ready.");
+  return confirmed;
+}
+/** Settings as they are now; later changes don't affect a request already on its way. */
+function listeningSettings() {
+  return JSON.stringify({ stt: settings.stt, routerUrl: settings.routerUrl });
+}
+async function transcribeAndSend(
+  blob: Blob,
+  g: number,
+  sttSnapshot: string,
+  signal: AbortSignal,
+) {
+  state("Listening back", "Turning your speech into a message.", "thinking");
+  let text: string;
+  try {
+    ({ text } = await api("/transcribe", parseTranscript, {
+      method: "POST",
+      body: blob,
+      raw: true,
+      signal,
+      sttSnapshot,
+    }));
+  } catch (e) {
+    if (g !== generation) return;
+    // Ending the call frees the settings, where most of these are fixed.
+    call = false;
+    holdRecording(blob);
+    throw e;
+  }
+  if (g !== generation) return;
+  holdRecording(null);
+  if (!text.trim()) {
+    state(
+      "I didn’t catch that",
+      "Try speaking a little closer to the microphone.",
+    );
+    if (call && $("handsfree").checked) await listen();
+    return;
+  }
+  $("message").value = text;
+  await send(text);
 }
 async function listen() {
   if (recording) {
@@ -467,12 +552,10 @@ async function listen() {
     return;
   }
   call = true;
+  holdRecording(null);
   aborter?.abort();
   const g = ++generation;
-  const sttSnapshot = JSON.stringify({
-    stt: settings.stt,
-    routerUrl: settings.routerUrl,
-  });
+  const sttSnapshot = listeningSettings();
   aborter = new AbortController();
   const recordingAborter = aborter;
   notice("");
@@ -495,7 +578,6 @@ async function listen() {
     );
     recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
     const gate = new VoiceGate();
-    const started = performance.now();
     recorder.ondataavailable = (e) => {
       if (e.data.size) chunks.push(e.data);
     };
@@ -505,29 +587,7 @@ async function listen() {
       releaseMic();
       if (g !== generation) return;
       try {
-        state(
-          "Listening back",
-          "Turning your speech into a message.",
-          "thinking",
-        );
-        const d = await api("/transcribe", parseTranscript, {
-          method: "POST",
-          body: blob,
-          raw: true,
-          signal: recordingAborter.signal,
-          sttSnapshot,
-        });
-        if (g !== generation) return;
-        if (!d.text.trim()) {
-          state(
-            "I didn’t catch that",
-            "Try speaking a little closer to the microphone.",
-          );
-          if (call && $("handsfree").checked) await listen();
-          return;
-        }
-        $("message").value = d.text;
-        await send(d.text);
+        await transcribeAndSend(blob, g, sttSnapshot, recordingAborter.signal);
       } catch (e) {
         if (g === generation) report(e);
       }
@@ -550,12 +610,19 @@ async function listen() {
       const rms = Math.sqrt(
         values.reduce((n, x) => n + x * x, 0) / values.length,
       );
-      const finish = gate.sample(rms, performance.now());
-      if (
-        (finish && $("handsfree").checked) ||
-        performance.now() - started > 89000
-      ) {
+      const next = gate.decide(rms, performance.now(), $("handsfree").checked);
+      if (next === "send") {
         recorder.stop();
+        return;
+      }
+      if (next === "discard") {
+        generation++;
+        call = false;
+        releaseMic();
+        state(
+          "I didn’t catch that",
+          "Nothing was heard, so the microphone is off. Start talking to try again.",
+        );
         return;
       }
       raf = requestAnimationFrame(tick);
@@ -790,8 +857,38 @@ async function testVoice() {
 $("talk").onclick = () => listen();
 $("end").onclick = () => stop();
 $("interrupt").onclick = async () => {
-  await stop();
+  const job = currentJob;
+  const stopped = stop();
+  const g = generation;
   state("Interrupted", "Start talking to give your next instruction.");
+  const confirmed = await stopped;
+  if (g !== generation) return;
+  state(
+    "Interrupted",
+    !confirmed
+      ? "Audio stopped, but the agent did not confirm. It may still be working: check its terminal."
+      : job
+        ? "The turn was canceled. Start talking to give your next instruction."
+        : "Start talking to give your next instruction.",
+  );
+};
+$("retryRecording").onclick = async () => {
+  const blob = heldRecording;
+  if (!blob) return;
+  if (currentJob) {
+    notice("Use Interrupt to stop the current turn first.");
+    return;
+  }
+  aborter.abort();
+  aborter = new AbortController();
+  const g = ++generation;
+  call = true;
+  notice("");
+  try {
+    await transcribeAndSend(blob, g, listeningSettings(), aborter.signal);
+  } catch (e) {
+    if (g === generation) report(e);
+  }
 };
 $("testVoice").onclick = testVoice;
 $("replay").onclick = async () => {
@@ -800,7 +897,7 @@ $("replay").onclick = async () => {
   aborter = new AbortController();
   const g = generation;
   lastSpeechError = false;
-  for (const s of sentences(lastReply, true).ready) queueSpeech(s, g);
+  speakReply(lastReply, g);
   await speechQueue;
   if (g === generation && !lastSpeechError)
     state("Your turn", "Replay complete.");
@@ -1059,7 +1156,7 @@ setInterval(async () => {
         lastReply = last.text;
         if (changed && previous && call && !recording) {
           aborter = new AbortController();
-          for (const c of sentences(last.text, true).ready) queueSpeech(c, g);
+          speakReply(last.text, g);
         }
       }
     }

@@ -76,6 +76,12 @@ Deepgram STT/TTS were tested live using the authorized local key. OpenAI, Eleven
 
 Hands-free browser mode records an utterance, transcribes it, sends it to the native agent, plays the reply, then listens again. It is half-duplex; use Interrupt to stop speech. Physical microphone/echo acceptance remains outstanding.
 
+- **Code is not read out.** A code block is announced once and stays in the transcript. Links, headings and tables are reduced to their words.
+- **A failed transcription keeps your recording** in the page's memory. Fix the provider in settings if needed, then **Retry my recording** sends it once. Starting a new recording, changing session or reloading drops it.
+- **Silence is not sent.** Hands-free turns the microphone off after 89 seconds in which it heard nothing.
+- **Interrupt** stops audio at once, then says whether the agent's turn was canceled or did not confirm.
+- **Disconnected** means the local service stopped answering. A turn already sent is picked up when it returns, never sent twice.
+
 ## Speak directly from an agent
 
 The MCP server provides `speak`, `current_time`, and `session_history`. Register it with each native CLI using absolute executable/file paths:
