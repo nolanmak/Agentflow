@@ -13,25 +13,36 @@ export function sentences(text: string, flush = false) {
   }
   return { ready, rest };
 }
+const maxRecordingMs = 89000;
 export class VoiceGate {
   spoke: boolean;
   last: number;
-  first: number;
+  first: number | undefined;
   frames: number;
   constructor() {
     this.spoke = false;
     this.last = 0;
-    this.first = 0;
     this.frames = 0;
   }
   sample(rms: number, now: number) {
-    if (!this.first) this.first = now;
+    this.first ??= now;
     if (rms > 0.018) {
       this.frames++;
       if (this.frames >= 2) this.spoke = true;
       this.last = now;
     }
     return this.spoke && now - this.last > 900;
+  }
+  /** What to do with the recording now. Sending a silent one would only pay for an empty transcript. */
+  decide(
+    rms: number,
+    now: number,
+    handsFree: boolean,
+  ): "continue" | "send" | "discard" {
+    const paused = this.sample(rms, now);
+    if (now - this.first! > maxRecordingMs)
+      return this.spoke || !handsFree ? "send" : "discard";
+    return paused && handsFree ? "send" : "continue";
   }
 }
 
@@ -53,4 +64,47 @@ export function speechChunks(text: string): string[] {
   }
   if (text) chunks.push(text);
   return chunks;
+}
+
+/**
+ * Turns one reply's sentences, in order, into what is worth hearing. Code blocks are announced once and
+ * skipped, and markdown is reduced to its words. "" means say nothing. The transcript keeps everything.
+ */
+export class SpokenText {
+  private fence = "";
+  next(segment: string): string {
+    const text = segment.trim();
+    const marker = /^(`{3,}|~{3,})(.*)$/.exec(text);
+    if (this.fence) {
+      if (marker?.[1].startsWith(this.fence) && !marker[2].trim())
+        this.fence = "";
+      return "";
+    }
+    if (marker && !marker[2].includes("```")) {
+      this.fence = marker[1];
+      return "There is a code block in the transcript.";
+    }
+    // Rules, table separators and the number of a list item carry no words.
+    if (
+      /^(?:[-*_]\s*){3,}$|^\|?(?:\s*:?-+:?\s*\|)+\s*(?::?-+:?)?$|^\d+[.)]$/.test(
+        text,
+      )
+    )
+      return "";
+    const row = /^\|(.+)\|$/.exec(text);
+    return (
+      row
+        ? row[1]
+            .split("|")
+            .map((c) => c.trim())
+            .join(", ")
+        : text
+    )
+      .replace(/^(?:#{1,6}|[-*+]|>)\s+/, "")
+      .replace(/!?\[([^\]]+)\]\([^)\s]*\)/g, "$1")
+      .replace(/https?:\/\/[^\s<>)]*[^\s<>).,;:!?]/g, "a link")
+      .replace(/`+([^`]+)`+/g, "$1")
+      .replace(/(\*\*|__)(?=\S)(.+?)\1/g, "$2")
+      .trim();
+  }
 }
