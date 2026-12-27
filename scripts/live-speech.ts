@@ -1,44 +1,27 @@
-import { KeyStore } from "../src/store.js";
-import { synthesize, transcribe } from "../src/speech.js";
-import { writeFile, mkdtemp, rm } from "node:fs/promises";
+// Opt-in and paid: one round trip through a real speech provider, played on this Mac.
+//   node dist/scripts/live-speech.js --provider openai [--stt-model M] [--tts-model M] [--voice V]
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exec } from "../src/store.js";
-const key = await new KeyStore().get("deepgram");
-const phrase =
-  process.argv.slice(2).join(" ") ||
-  "Hello. Agentflow can speak now. This is Deepgram, using your existing key. I am building the session dashboard and testing the voice loop.";
-const start = Date.now();
-const r = await synthesize(
-  { provider: "deepgram", model: "aura-2-helena-en" },
-  key,
-  phrase,
+import { exec, KeyStore } from "../src/store.js";
+import { liveSpeechCheck, speechTargets } from "./live-speech-check.js";
+
+const target = speechTargets(process.argv.slice(2));
+const result = await liveSpeechCheck(
+  target,
+  await new KeyStore().get(target.provider),
 );
-console.log(
-  "Deepgram TTS passed:",
-  r.audio.length,
-  "bytes;",
-  Date.now() - start,
-  "ms",
-);
-const t = await transcribe(
-  { provider: "deepgram", model: "nova-3" },
-  key,
-  r.audio,
-  r.mime,
-);
-console.log("Deepgram STT round trip:", t.text);
-// Speech recognition may insert whitespace into the product name ("Agent Flow").
-// The round trip proves the intended phrase as long as punctuation and whitespace
-// normalize to the same value.
-if (!t.text.toLowerCase().replace(/[^a-z0-9]/g, "").includes("agentflow"))
-  throw Error("Speech round trip did not recognize expected text");
-const dir = await mkdtemp(join(tmpdir(), "agentflow-audio-"));
-try {
-  const p = join(dir, "voice.mp3");
-  await writeFile(p, r.audio, { mode: 0o600 });
-  await exec("/usr/bin/afplay", [p], { timeout: 60000 });
-  console.log("macOS afplay completed successfully.");
-} finally {
-  await rm(dir, { recursive: true, force: true });
+console.log(result.line);
+if (result.audio) {
+  const dir = await mkdtemp(join(tmpdir(), "agentflow-audio-"));
+  try {
+    const p = join(dir, "voice.mp3");
+    await writeFile(p, result.audio, { mode: 0o600 });
+    await exec("/usr/bin/afplay", [p], { timeout: 60000 });
+    console.log("macOS afplay completed successfully.");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
+// 1 = failed, 2 = could not be checked. Neither is a pass.
+process.exitCode = { passed: 0, failed: 1, unverified: 2 }[result.status];

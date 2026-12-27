@@ -70,7 +70,7 @@ The transcript preview shows the last 40 readable native messages with original 
 
 With a Deepgram key configured, Speech & settings provides 41 named Aura-2 English voices, a Preview voice button, and playback-speed choices from 0.75× through 2×. Select a voice and speed, preview them without saving, then Save preferences. Helena is the default for new configurations; saved preferences are retained. Voice catalogs for other providers are deferred.
 
-Speech & settings selects STT and TTS independently: Deepgram, OpenAI, ElevenLabs, or 9Router. Keys are stored in macOS Keychain (`com.agentflow.speech`); the browser receives configured/not-configured status only. Keys may also be supplied through explicitly configured server environment variables. No keys belong in this repository.
+Speech & settings selects STT and TTS independently: Deepgram, OpenAI, ElevenLabs, or 9Router. **Language** under Listening is optional: leave it empty for automatic detection or enter a code such as `en` or `pt-BR`. Keys are stored in macOS Keychain (`com.agentflow.speech`); the browser receives configured/not-configured status only. Keys may also be supplied through explicitly configured server environment variables. No keys belong in this repository.
 
 Deepgram STT/TTS were tested live using the authorized local key. OpenAI, ElevenLabs, and 9Router pass mocked request/response tests; working live credentials/routes were not established. 9Router's inspected speech catalogs were empty. Agentflow does not start its Docker container automatically.
 
@@ -97,7 +97,10 @@ npm run typecheck
 npm run test:e2e               # starts isolated test server; mocked speech/agent API
 node dist/scripts/live-pipeline.js # opt-in paid Deepgram + disposable native Codex
 npm run test:live             # opt-in real speech and native Codex queue checks
+node dist/scripts/live-speech.js --provider openai # opt-in, paid: one provider round trip
 ```
+
+The provider check prints `PASSED`, `FAILED` or `UNVERIFIED` with the models and voice it used. A missing key, model or voice is `UNVERIFIED` (exit 2), never a pass. ElevenLabs needs `--voice`; 9Router needs `--stt-model` and `--tts-model`.
 
 `npx playwright install chromium` installs the browser test runtime. Live checks use synthetic prompts and disposable sessions, not personal conversations. See [the plan](docs/PLAN.md), [architecture](docs/ARCHITECTURE.md), [TDD policy](docs/TESTING.md), and [backlog](docs/ISSUES.md).
 

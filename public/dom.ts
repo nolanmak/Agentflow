@@ -40,6 +40,7 @@ interface Elements {
   closeSettings: HTMLButtonElement;
   sttProvider: HTMLSelectElement;
   sttModel: HTMLInputElement;
+  sttLanguage: HTMLInputElement;
   ttsProvider: HTMLSelectElement;
   deepgramVoiceField: HTMLElement;
   deepgramVoice: HTMLSelectElement;
