@@ -38,6 +38,7 @@ import { readHistory } from "./history.js";
 import { WebSocketServer } from "ws";
 import { Terminals } from "./terminal.js";
 import http from "node:http";
+import { realpathSync } from "node:fs";
 import { readFile, mkdir, writeFile, mkdtemp, rm } from "node:fs/promises";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,6 +48,7 @@ import { KeyStore, appHome, save, load, exec } from "./store.js";
 import { Settings, Jobs } from "./state.js";
 import { Agents } from "./agents.js";
 import { authorize } from "./security.js";
+import { trimLogs } from "./service.js";
 import { elevenLabsVoices, routerModels } from "./speech-catalog.js";
 import {
   transcribe,
@@ -527,11 +529,17 @@ export async function createApp({
 }
 if (
   process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+  // Node resolves symlinks for import.meta.url but not for argv, so compare real paths.
+  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   createApp()
     .then((app) => {
       console.log("Agentflow listening at " + app.url);
+      const logs = process.env.AGENTFLOW_LOG_DIR;
+      if (logs) {
+        void trimLogs(logs);
+        setInterval(() => void trimLogs(logs), 60 * 60 * 1000).unref();
+      }
       for (const sig of ["SIGTERM", "SIGINT"])
         process.on(sig, async () => {
           await app.close();

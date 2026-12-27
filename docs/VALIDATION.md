@@ -24,7 +24,7 @@ Initial failing suites preceded implementation for provider contracts, native no
 - UI histories show a bounded preview; this does not constrain native context. Native compaction is still the agent's own behavior. Tools expose time/history; tool availability does not guarantee the model invokes them on every time question.
 - Canceling an external queued Codex job stops Agentflow waiting/audio; it does not guarantee removal of an already accepted native queue turn.
 - External terminal raw-screen mirroring, prompt-draft/approval races, and all native concurrent-input cases are not certified.
-- Service restart kills service-owned native PTYs. Continuous log rotation and a real login acceptance run remain open.
+- Service restart kills service-owned native PTYs. Logs are now trimmed while the service runs. A real login acceptance run remains open.
 - CLI/MCP one-shot local speech works and AF-17 is closed. Custom terminal microphone capture and automatic speech modes are deferred.
 
 No personal transcripts, provider credentials, or recorded user audio are committed. Keep paid live checks opt-in and use disposable native sessions.

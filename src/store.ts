@@ -22,6 +22,11 @@ export async function load(file: string, fallback: unknown): Promise<unknown> {
     throw e;
   }
 }
+/** Fixed paths, so the login service needs no shell or nvm setup to find them. */
+export const agentBinaries = {
+  codex: process.env.AGENTFLOW_CODEX || join(homedir(), ".local/bin/codex"),
+  claude: process.env.AGENTFLOW_CLAUDE || join(homedir(), ".local/bin/claude"),
+};
 const envNames = {
   deepgram: "DEEPGRAM_API_KEY",
   openai: "OPENAI_API_KEY",
