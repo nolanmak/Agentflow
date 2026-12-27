@@ -23,7 +23,7 @@ import type {
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { load, save, appHome } from "./store.js";
-import { providers, defaults, failure } from "./speech.js";
+import { providers, defaults, failure, routerBase } from "./speech.js";
 export class Settings {
   store: KeyStorage;
   file: string;
@@ -97,10 +97,8 @@ export class Settings {
         };
       }
     if (input.routerUrl !== undefined) {
-      const u = new URL(String(input.routerUrl));
-      if (!["http:", "https:"].includes(u.protocol) || u.username || u.password)
-        throw failure("invalid_url", "Invalid router URL");
-      next.routerUrl = u.href.replace(/\/$/, "");
+      routerBase(String(input.routerUrl));
+      next.routerUrl = new URL(String(input.routerUrl)).href.replace(/\/$/, "");
     }
     await save(this.file, next);
     this.value = next;

@@ -360,13 +360,39 @@ export function parseAudio(value: unknown): Blob {
 export function parseTranscript(value: unknown) {
   return { text: string(record(value).text) };
 }
-export function parseRouterModels(value: unknown) {
+export interface SpeechVoice {
+  id: string;
+  name: string;
+}
+export const routerStates = [
+  "found",
+  "empty",
+  "unsupported",
+  "unauthorized",
+  "offline",
+  "error",
+] as const;
+export interface RouterModels {
+  kind: string;
+  state: (typeof routerStates)[number];
+  models: { id: string }[];
+}
+export function parseRouterModels(value: unknown): RouterModels[] {
   return list(value, (item) => {
     const r = record(item);
+    const state = routerStates.find((x) => x === r.state);
+    if (!state) throw Error("Invalid router state");
     return {
       kind: string(r.kind),
+      state,
       models: list(r.models, (m) => ({ id: string(record(m).id) })),
     };
+  });
+}
+export function parseVoices(value: unknown): SpeechVoice[] {
+  return list(value, (item) => {
+    const v = record(item);
+    return { id: string(v.id), name: string(v.name) };
   });
 }
 

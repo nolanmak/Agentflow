@@ -4,12 +4,12 @@ Input and output are independent choices. A user may select Deepgram STT with El
 
 ## Provider matrix
 
-| Provider | Speech-to-text | Text-to-speech | Authentication | User settings |
-| --- | --- | --- | --- | --- |
-| OpenAI | Audio transcription endpoint | Audio speech endpoint | Bearer API key | STT model, TTS model, voice, language/speed where supported |
-| Deepgram | Listen API | Speak API | Token API key | STT model/language, TTS model/voice, output encoding |
-| ElevenLabs | Speech-to-text API | Text-to-speech API | `xi-api-key` | STT model, TTS model, voice ID, output format |
-| 9Router | `/v1/audio/transcriptions` | `/v1/audio/speech` | Optional Bearer key according to router config | Base URL, discovered models, provider-specific voice options |
+| Provider   | Speech-to-text               | Text-to-speech        | Authentication                                 | User settings                                                |
+| ---------- | ---------------------------- | --------------------- | ---------------------------------------------- | ------------------------------------------------------------ |
+| OpenAI     | Audio transcription endpoint | Audio speech endpoint | Bearer API key                                 | STT model, TTS model, voice, language/speed where supported  |
+| Deepgram   | Listen API                   | Speak API             | Token API key                                  | STT model/language, TTS model/voice, output encoding         |
+| ElevenLabs | Speech-to-text API           | Text-to-speech API    | `xi-api-key`                                   | STT model, TTS model, voice ID, output format                |
+| 9Router    | `/v1/audio/transcriptions`   | `/v1/audio/speech`    | Optional Bearer key according to router config | Base URL, discovered models, provider-specific voice options |
 
 Examples to validate during implementation: OpenAI `gpt-4o-mini-transcribe`/`gpt-4o-mini-tts`, Deepgram Nova/Aura model families, ElevenLabs Scribe/Flash model families. Availability, version, voices, and account access are runtime/provider concerns; do not equate a documented model with an enabled account entitlement. Use capability discovery or explicit model fields rather than burying current model IDs in business logic.
 
@@ -53,7 +53,7 @@ Configuration persists nonsecret settings and a key reference. No API keys in lo
 
 ## Failure and swap behavior
 
-- Standard errors: `not_configured`, `unauthorized`, `rate_limited`, `invalid_model`, `invalid_voice`, `unsupported_format`, `timeout`, `canceled`, `provider_unavailable`, `malformed_response`.
+- Standard errors: `not_configured`, `unauthorized`, `rate_limited`, `invalid_model`, `invalid_voice`, `unsupported_format`, `timeout`, `canceled`, `provider_unavailable`, `malformed_response`, `quota_exceeded`.
 - Normalize actionable messages without leaking full provider error payloads or keys.
 - Validate audio MIME type and size, text length, empty input, required voice ID, and protocol before sending.
 - Do not automatically resend agent turns following a speech failure. A TTS retry replays the existing agent text; an STT retry reuses the unsent utterance only with a deliberate action.
@@ -66,6 +66,8 @@ Configuration persists nonsecret settings and a key reference. No API keys in lo
 Reuse the user's existing router URL and key through a normal BYOK configuration; do not silently extract credentials from a router database in the shipped product. Query `/v1/models/stt` and `/v1/models/tts` when supported. An empty catalog is an actionable setup state, not permission to pretend the route works.
 
 The installed router was authenticated successfully during local discovery but returned empty speech catalogs. Agentflow must still function with direct providers while the router is offline or unconfigured. Do not modify the existing agents' model-routing settings as a side effect of speech configuration.
+
+No 9Router install was available on 2026-12-27, so there is no live result or version to record. The adapter follows the published contract linked below: `/v1/models/{stt,tts}`, multipart `/v1/audio/transcriptions`, and `/v1/audio/speech` with `model` and `input`. Record the router version and result here when `live-speech.js --provider 9router` is run.
 
 ## Primary sources
 

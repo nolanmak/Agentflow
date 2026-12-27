@@ -8,6 +8,7 @@ import {
   parseAudio,
   parseTranscript,
   parseRouterModels,
+  parseVoices,
 } from "./contracts.js";
 import { deepgramVoices, deepgramVoice } from "./deepgram-voices.js";
 import { sentences, speechChunks, VoiceGate } from "./voice.js";
@@ -590,6 +591,8 @@ function paintVoicePicker() {
   $("deepgramVoiceField").hidden = !active;
   $("ttsModelField").hidden = active;
   $("ttsVoiceField").hidden = active;
+  $("elevenLabsVoices").hidden = $("ttsProvider").value !== "elevenlabs";
+  if ($("elevenLabsVoices").hidden) $("ttsVoices").replaceChildren();
   const picker = $("deepgramVoice");
   picker.replaceChildren();
   for (const gender of ["Feminine", "Masculine"]) {
@@ -882,15 +885,38 @@ $("settingsForm").onsubmit = async (e) => {
     $("settingsNotice").textContent = errorMessage(e);
   }
 };
+const routerStateText = {
+  empty: "not configured. The router is running but lists no models.",
+  unsupported:
+    "this router can't list models. Enter a model ID by hand if you know it.",
+  unauthorized: "the router refused the key. Check the 9Router key below.",
+  offline: "the router isn't running or can't be reached.",
+  error: "the router returned an error.",
+};
+$("elevenLabsVoices").onclick = async () => {
+  $("ttsVoices").replaceChildren();
+  try {
+    const voices = await api("/elevenlabs/voices", parseVoices);
+    for (const v of voices) $("ttsVoices").append(new Option(v.name, v.id));
+    $("settingsNotice").textContent = voices.length
+      ? `Loaded ${voices.length} voices. Pick one in the Voice ID field.`
+      : "This ElevenLabs account has no voices. Add one there, or enter a voice ID.";
+  } catch (e) {
+    $("settingsNotice").textContent =
+      errorMessage(e) + " You can still enter a voice ID by hand.";
+  }
+};
 $("routerModels").onclick = async () => {
   try {
-    const r = await api("/router/models", parseRouterModels);
-    $("settingsNotice").textContent = r
+    const found = await api("/router/models", parseRouterModels);
+    $("settingsNotice").textContent = found
       .map(
         (x) =>
           x.kind.toUpperCase() +
           ": " +
-          (x.models.map((m) => m.id).join(", ") || "No models configured"),
+          (x.state === "found"
+            ? x.models.map((m) => m.id).join(", ")
+            : routerStateText[x.state]),
       )
       .join("\n");
   } catch (e) {

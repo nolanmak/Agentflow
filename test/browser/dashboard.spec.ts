@@ -786,3 +786,55 @@ test("listening language is saved, shown again and sent with the recording's set
   await expect.poll(() => snapshot).toBeTruthy();
   expect(JSON.parse(snapshot!).stt.language).toBe("fr");
 });
+test("ElevenLabs voices load into the voice field; a refused list is an error, not an empty one", async ({
+  page,
+}) => {
+  await mock(page);
+  let answer: { status: number; json: unknown } = {
+    status: 502,
+    json: { error: "Speech provider: unauthorized (HTTP 401)." },
+  };
+  await page.route("**/api/elevenlabs/voices", (route) =>
+    route.fulfill(answer),
+  );
+  await page.goto("/");
+  await page.locator("#settingsButton").click();
+  const load = page.getByRole("button", { name: "Load my ElevenLabs voices" });
+  await expect(load).toBeHidden();
+  await page.locator("#ttsProvider").selectOption("elevenlabs");
+  await load.click();
+  await expect(page.locator("#settingsNotice")).toContainText("unauthorized");
+  await expect(page.locator("#settingsNotice")).toContainText("by hand");
+  answer = { status: 200, json: [] };
+  await load.click();
+  await expect(page.locator("#settingsNotice")).toContainText("has no voices");
+  answer = { status: 200, json: [{ id: "a1", name: "First" }] };
+  await load.click();
+  await expect(page.locator("#settingsNotice")).toContainText("Loaded 1");
+  await expect(page.locator('#ttsVoices option[value="a1"]')).toHaveText(
+    "First",
+  );
+  await page.locator("#ttsVoice").fill("a1");
+  await page.getByRole("button", { name: "Save preferences" }).click();
+  await expect(page.locator("#ttsLabel")).toHaveText("ElevenLabs speaks");
+});
+test("9Router discovery says why a list is missing", async ({ page }) => {
+  await mock(page);
+  await page.route("**/api/router/models", (route) =>
+    route.fulfill({
+      json: [
+        { kind: "stt", state: "empty", models: [] },
+        { kind: "tts", state: "found", models: [{ id: "openai/tts-1/alloy" }] },
+      ],
+    }),
+  );
+  await page.goto("/");
+  await page.locator("#settingsButton").click();
+  await page.getByRole("button", { name: "Discover 9Router models" }).click();
+  await expect(page.locator("#settingsNotice")).toContainText(
+    "STT: not configured",
+  );
+  await expect(page.locator("#settingsNotice")).toContainText(
+    "TTS: openai/tts-1/alloy",
+  );
+});
