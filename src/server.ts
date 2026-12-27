@@ -1,5 +1,4 @@
 import {
-  list,
   record,
   string,
   isAgent,
@@ -48,6 +47,7 @@ import { KeyStore, appHome, save, load, exec } from "./store.js";
 import { Settings, Jobs } from "./state.js";
 import { Agents } from "./agents.js";
 import { authorize } from "./security.js";
+import { elevenLabsVoices, routerModels } from "./speech-catalog.js";
 import {
   transcribe,
   synthesize,
@@ -380,41 +380,19 @@ export async function createApp({
           return res.end(r.audio);
         }
         if (req.method === "GET" && url.pathname === "/api/router/models") {
-          const c = await settings.speech("stt"),
-            key = await store.get("9router");
-          const base = settings.value.routerUrl
-            .replace(/\/$/, "")
-            .replace(/\/v1$/, "");
-          const u = new URL(base);
-          if (
-            !["http:", "https:"].includes(u.protocol) ||
-            u.username ||
-            u.password
-          )
-            throw failure("invalid_url", "Invalid router URL");
-          const values = await Promise.all(
-            ["stt", "tts"].map(async (kind) => {
-              const r = await fetch(base + "/v1/models/" + kind, {
-                headers: key ? { Authorization: "Bearer " + key } : {},
-                redirect: "error",
-                signal: AbortSignal.timeout(8000),
-              });
-              if (!r.ok)
-                throw failure(
-                  "router_error",
-                  `9Router returned HTTP ${r.status}`,
-                  502,
-                );
-              return {
-                kind,
-                models: list(record(await r.json()).data || [], (item) => ({
-                  id: string(record(item).id),
-                })),
-              };
-            }),
+          return reply(
+            res,
+            await routerModels(
+              settings.value.routerUrl,
+              await store.get("9router"),
+            ),
           );
-          return reply(res, values);
         }
+        if (req.method === "GET" && url.pathname === "/api/elevenlabs/voices")
+          return reply(
+            res,
+            await elevenLabsVoices(await store.get("elevenlabs")),
+          );
         throw failure("not_found", "Endpoint not found", 404);
       }
       if (

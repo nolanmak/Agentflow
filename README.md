@@ -68,11 +68,11 @@ The transcript preview shows the last 40 readable native messages with original 
 
 ## Speech providers
 
-With a Deepgram key configured, Speech & settings provides 41 named Aura-2 English voices, a Preview voice button, and playback-speed choices from 0.75× through 2×. Select a voice and speed, preview them without saving, then Save preferences. Helena is the default for new configurations; saved preferences are retained. Voice catalogs for other providers are deferred.
+With a Deepgram key configured, Speech & settings provides 41 named Aura-2 English voices, a Preview voice button, and playback-speed choices from 0.75× through 2×. Select a voice and speed, preview them without saving, then Save preferences. Helena is the default for new configurations; saved preferences are retained. For ElevenLabs, **Load my ElevenLabs voices** lists the voices your account can use, or enter a voice ID by hand.
 
 Speech & settings selects STT and TTS independently: Deepgram, OpenAI, ElevenLabs, or 9Router. **Language** under Listening is optional: leave it empty for automatic detection or enter a code such as `en` or `pt-BR`. Keys are stored in macOS Keychain (`com.agentflow.speech`); the browser receives configured/not-configured status only. Keys may also be supplied through explicitly configured server environment variables. No keys belong in this repository.
 
-Deepgram STT/TTS were tested live using the authorized local key. OpenAI, ElevenLabs, and 9Router pass mocked request/response tests; working live credentials/routes were not established. 9Router's inspected speech catalogs were empty. Agentflow does not start its Docker container automatically.
+Deepgram STT/TTS were tested live using the authorized local key. OpenAI, ElevenLabs, and 9Router pass mocked request/response tests; working live credentials/routes were not established. 9Router's inspected speech catalogs were empty. **Discover 9Router models** reports listening and speaking separately: found, not configured (empty), refused key, offline, or no list. A router model ID already names its voice (for example `openai/tts-1/alloy`), so the voice field is optional. The router URL must be HTTPS or loopback HTTP, so its key never crosses the network in the clear. Agentflow does not start its Docker container automatically.
 
 Hands-free browser mode records an utterance, transcribes it, sends it to the native agent, plays the reply, then listens again. It is half-duplex; use Interrupt to stop speech. Physical microphone/echo acceptance remains outstanding.
 

@@ -57,6 +57,8 @@ interface Elements {
   keyRows: HTMLElement;
   settingsNotice: HTMLElement;
   routerModels: HTMLButtonElement;
+  ttsVoices: HTMLDataListElement;
+  elevenLabsVoices: HTMLButtonElement;
   newDialog: HTMLDialogElement;
   newForm: HTMLFormElement;
   closeNew: HTMLButtonElement;

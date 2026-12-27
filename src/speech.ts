@@ -52,19 +52,21 @@ function config(c: SpeechConfig, key: string) {
     throw failure("not_configured", `${c.provider} API key is not configured`);
   if (!c.model?.trim())
     throw failure("invalid_model", "Choose a speech model in Settings");
-  let base =
+  const base =
     c.provider === "9router"
-      ? (c.baseUrl || "http://127.0.0.1:20128")
-          .replace(/\/+$/, "")
-          .replace(/\/v1$/, "")
+      ? routerBase(c.baseUrl || "http://127.0.0.1:20128")
       : {
           deepgram: "https://api.deepgram.com",
           openai: "https://api.openai.com",
           elevenlabs: "https://api.elevenlabs.io",
         }[c.provider];
-  let url;
+  return { base, headers: authorization(c.provider, key) };
+}
+/** The router's origin and path without /v1. A key may only travel over HTTPS or loopback. */
+export function routerBase(value: string): string {
+  let url: URL;
   try {
-    url = new URL(base);
+    url = new URL(value);
   } catch {
     throw failure("invalid_url", "Invalid router URL");
   }
@@ -76,16 +78,42 @@ function config(c: SpeechConfig, key: string) {
       !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
   )
     throw failure("invalid_url", "Use HTTPS or a loopback HTTP router URL");
-  const headers: Record<string, string> =
-    c.provider === "elevenlabs"
-      ? { "xi-api-key": key }
-      : key
-        ? {
-            Authorization: `${c.provider === "deepgram" ? "Token" : "Bearer"} ${key}`,
-          }
-        : {};
-  return { base, headers };
+  return (
+    url.origin +
+    url.pathname.replace(/\/+$/, "").replace(/\/v1$/, "").replace(/\/+$/, "")
+  );
 }
+export function authorization(
+  provider: Provider,
+  key: string,
+): Record<string, string> {
+  if (!key) return {};
+  if (provider === "elevenlabs") return { "xi-api-key": key };
+  return {
+    Authorization: `${provider === "deepgram" ? "Token" : "Bearer"} ${key}`,
+  };
+}
+// Reasons providers put in an error body that say more than the HTTP status. ElevenLabs, for one,
+// answers 401 for a used-up quota. Only these fixed words are read; the body is never shown.
+const reasons: Record<string, string> = {
+  quota_exceeded: "quota_exceeded",
+  insufficient_quota: "quota_exceeded",
+  voice_not_found: "invalid_voice",
+  invalid_uid: "invalid_voice",
+  invalid_voice: "invalid_voice",
+  model_not_found: "invalid_model",
+};
+async function reason(r: Response): Promise<string | undefined> {
+  try {
+    const body = record(JSON.parse((await r.text()).slice(0, 8192)));
+    const detail = record(body.detail ?? body.error);
+    for (const value of [detail.status, detail.code])
+      if (typeof value === "string" && Object.hasOwn(reasons, value))
+        return reasons[value];
+  } catch {}
+  return undefined;
+}
+
 /** What the caller sees when a request or its body fails: canceled by them, too slow, or gone. */
 function transportFailure(e: unknown, signal: AbortSignal | undefined) {
   if (signal?.aborted) return failure("canceled", "Request aborted");
@@ -97,11 +125,12 @@ function transportFailure(e: unknown, signal: AbortSignal | undefined) {
     502,
   );
 }
-async function request(
+export async function request(
   url: string,
   options: RequestInit,
   signal: AbortSignal | undefined,
   fetcher: Fetcher,
+  timeout = 60000,
 ) {
   if (signal?.aborted) throw failure("canceled", "Request aborted");
   let r;
@@ -110,15 +139,15 @@ async function request(
       ...options,
       redirect: "error",
       signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(60000)])
-        : AbortSignal.timeout(60000),
+        ? AbortSignal.any([signal, AbortSignal.timeout(timeout)])
+        : AbortSignal.timeout(timeout),
     });
   } catch (e) {
     throw transportFailure(e, signal);
   }
   if (!r.ok) {
-    await r.body?.cancel();
     const code =
+      (await reason(r)) ||
       (
         {
           401: "unauthorized",
@@ -127,7 +156,8 @@ async function request(
           400: "invalid_configuration",
           404: "invalid_model",
         } as Record<number, string>
-      )[r.status] || "provider_unavailable";
+      )[r.status] ||
+      "provider_unavailable";
     throw failure(
       code,
       `Speech provider: ${code.replaceAll("_", " ")} (HTTP ${r.status}). Check Settings.`,
@@ -289,7 +319,8 @@ export async function synthesize(
     url = `${base}/v1/speak?model=${encodeURIComponent(c.model)}&encoding=mp3`;
     body = { text };
   } else if (c.provider === "elevenlabs") {
-    if (!c.voice?.trim())
+    // The ID becomes a path segment, so anything else (such as "..") would reach another endpoint.
+    if (!c.voice || !/^[A-Za-z0-9_-]{1,100}$/.test(c.voice))
       throw failure(
         "invalid_voice",
         "Choose an ElevenLabs voice ID in Settings",
@@ -298,12 +329,21 @@ export async function synthesize(
     body = { text, model_id: c.model };
   } else {
     url = `${base}/v1/audio/speech`;
-    body = {
-      model: c.model,
-      input: text,
-      voice: c.voice || (c.provider === "local-kokoro" ? "af_heart" : "coral"),
-      response_format: c.provider === "local-kokoro" ? "wav" : "mp3",
-    };
+    // 9Router's model ID already names the voice ("openai/tts-1/alloy"), so none is assumed.
+    body =
+      c.provider === "9router"
+        ? {
+            model: c.model,
+            input: text,
+            ...(c.voice ? { voice: c.voice } : {}),
+          }
+        : {
+            model: c.model,
+            input: text,
+            voice:
+              c.voice || (c.provider === "local-kokoro" ? "af_heart" : "coral"),
+            response_format: c.provider === "local-kokoro" ? "wav" : "mp3",
+          };
   }
   const r = await request(
     url,
