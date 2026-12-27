@@ -838,3 +838,208 @@ test("9Router discovery says why a list is missing", async ({ page }) => {
     "TTS: openai/tts-1/alloy",
   );
 });
+test("a failed transcription keeps the recording; retry sends it once with the current settings", async ({
+  page,
+}) => {
+  const getTurn = await mock(page);
+  const heard: { bytes: number; provider: string }[] = [];
+  let turns = 0,
+    fail = true;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/turns")) turns++;
+  });
+  await page.route("**/api/transcribe", async (route) => {
+    const snapshot = JSON.parse(route.request().headers()["x-agentflow-stt"]);
+    heard.push({
+      bytes: route.request().postDataBuffer()?.length ?? 0,
+      provider: snapshot.stt.provider,
+    });
+    await route.fulfill(
+      fail
+        ? { status: 502, json: { error: "Speech provider: unauthorized" } }
+        : { json: { text: "Second try" } },
+    );
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Native sync test/ }).click();
+  const retry = page.getByRole("button", { name: "Retry my recording" });
+  await expect(retry).toBeHidden();
+  await page.locator("#handsfree").uncheck();
+  await page.locator("#talk").click();
+  await expect(page.locator("#state")).toHaveText("Listening");
+  await page.waitForTimeout(400);
+  await page.locator("#talk").click();
+  await expect(page.locator("#state")).toHaveText("Let’s try that again");
+  await expect(retry).toBeVisible();
+  expect(turns).toBe(0);
+  // The usual fix is in settings, so they must be editable with the recording still held.
+  await page.locator("#settingsButton").click();
+  await page.locator("#sttProvider").selectOption("local-whisper");
+  await page.getByRole("button", { name: "Save preferences" }).click();
+  await expect(page.locator("#settings")).toBeHidden();
+  fail = false;
+  await retry.click();
+  await expect(page.locator("#state")).toHaveText("Your turn", {
+    timeout: 15000,
+  });
+  await expect(retry).toBeHidden();
+  expect(heard.map((h) => h.provider)).toEqual(["deepgram", "local-whisper"]);
+  expect(heard[0].bytes).toBeGreaterThan(0);
+  expect(heard[1].bytes).toBe(heard[0].bytes);
+  expect(getTurn()!.text).toBe("Second try");
+  expect(turns).toBe(1);
+});
+test("a held recording is dropped when the session changes", async ({
+  page,
+}) => {
+  await mock(page);
+  await page.route("**/api/transcribe", (route) =>
+    route.fulfill({ status: 502, json: { error: "down" } }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: /Native sync test/ }).click();
+  await page.locator("#handsfree").uncheck();
+  await page.locator("#talk").click();
+  await expect(page.locator("#state")).toHaveText("Listening");
+  await page.waitForTimeout(400);
+  await page.locator("#talk").click();
+  const retry = page.getByRole("button", { name: "Retry my recording" });
+  await expect(retry).toBeVisible();
+  await page.getByRole("button", { name: /Native sync test/ }).click();
+  await expect(retry).toBeHidden();
+});
+test("losing the local service shows Disconnected, then the same turn finishes without being sent again", async ({
+  page,
+}) => {
+  await mock(page);
+  let down = true,
+    turns = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/turns")) turns++;
+  });
+  await page.route("**/api/jobs/*", (route) =>
+    down ? route.abort("connectionrefused") : route.fallback(),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: /Native sync test/ }).click();
+  await page.locator("#message").fill("hello");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.locator("#state")).toHaveText("Disconnected");
+  down = false;
+  await expect(page.locator("#state")).toHaveText("Your turn", {
+    timeout: 15000,
+  });
+  expect(turns).toBe(1);
+});
+test("interrupt says whether the agent confirmed it stopped", async ({
+  page,
+}) => {
+  await mock(page);
+  let confirmed = true;
+  await page.route("**/api/jobs/**", (route) => {
+    if (route.request().url().endsWith("/cancel"))
+      return confirmed
+        ? route.fulfill({ json: { status: "canceled" } })
+        : route.fulfill({ status: 500, json: { error: "stuck" } });
+    return route.fulfill({
+      json: {
+        id: "fixture",
+        agent: "codex",
+        sessionId: id,
+        cwd: "/tmp/test-project",
+        text: "hello",
+        status: "running",
+        reply: "",
+        events: [],
+        createdAt: "2026-09-19T00:00:00Z",
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Native sync test/ }).click();
+  for (const [ok, text] of [
+    [true, "turn was canceled"],
+    [false, "did not confirm"],
+  ] as const) {
+    confirmed = ok;
+    await page.locator("#message").fill("hello");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.locator("#state")).toHaveText("Thinking");
+    await page.locator("#interrupt").click();
+    await expect(page.locator("#state")).toHaveText("Interrupted");
+    await expect(page.locator("#hint")).toContainText(text);
+  }
+});
+test("hands-free listens again after the reply, with the microphone off while it speaks", async ({
+  page,
+}) => {
+  await mock(page);
+  await page.addInitScript(() => {
+    const tracks: MediaStreamTrack[] = [];
+    const openWhilePlaying: boolean[] = [];
+    Object.assign(window, { openWhilePlaying });
+    const get = navigator.mediaDevices.getUserMedia.bind(
+      navigator.mediaDevices,
+    );
+    navigator.mediaDevices.getUserMedia = async (c) => {
+      const s = await get(c);
+      tracks.push(...s.getTracks());
+      return s;
+    };
+    HTMLMediaElement.prototype.play = function () {
+      openWhilePlaying.push(tracks.some((t) => t.readyState === "live"));
+      queueMicrotask(() => this.dispatchEvent(new Event("ended")));
+      return Promise.resolve();
+    };
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Native sync test/ }).click();
+  await page.locator("#talk").click();
+  await expect(page.locator("#state")).toHaveText("Listening");
+  await page.waitForTimeout(400);
+  const replied = page.waitForRequest("**/api/synthesize");
+  await page.locator("#talk").click();
+  await replied;
+  await expect(page.locator("#state")).toHaveText("Listening", {
+    timeout: 15000,
+  });
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { openWhilePlaying: boolean[] }).openWhilePlaying,
+    ),
+  ).toEqual([false]);
+  await page.locator("#end").click();
+});
+test("a code block in a reply is announced, not read out", async ({ page }) => {
+  await mock(page);
+  await page.addInitScript(() => {
+    HTMLMediaElement.prototype.play = function () {
+      queueMicrotask(() => this.dispatchEvent(new Event("ended")));
+      return Promise.resolve();
+    };
+  });
+  await page.route("**/api/history*", (route) =>
+    route.fulfill({
+      json: {
+        messages: [
+          { role: "assistant", text: "Run this.\n```sh\nrm -rf dist\n```\n" },
+        ],
+      },
+    }),
+  );
+  const spoken: string[] = [];
+  await page.route("**/api/synthesize", (route) => {
+    spoken.push(route.request().postDataJSON().text);
+    return route.fulfill({ contentType: "audio/wav", body: wav() });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Native sync test/ }).click();
+  await page.getByRole("button", { name: "Show transcript" }).click();
+  await page.locator("#replay").click();
+  await expect(page.locator("#hint")).toHaveText("Replay complete.");
+  expect(spoken).toEqual([
+    "Run this.",
+    "There is a code block in the transcript.",
+  ]);
+});

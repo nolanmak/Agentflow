@@ -17,6 +17,7 @@ interface Elements {
   handsfree: HTMLInputElement;
   talk: HTMLButtonElement;
   interrupt: HTMLButtonElement;
+  retryRecording: HTMLButtonElement;
   end: HTMLButtonElement;
   sttLabel: HTMLElement;
   ttsLabel: HTMLElement;
