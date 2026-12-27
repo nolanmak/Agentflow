@@ -50,9 +50,13 @@ agentflow speak --text "The tests passed."
 agentflow speak --speed 2 --text "Say this twice as fast."
 printf 'The tests passed.\n' | agentflow speak
 agentflow service status
+agentflow service start         # after a stop
+agentflow service stop
 agentflow service restart
 agentflow service uninstall
 ```
+
+`agentflow status` says whether the login service is installed, stopped, running or crash-looping, and names anything that would stop a conversation: a missing `codex` or `claude`, a selected speech provider with no key, or a 9Router that is offline, refuses the key or lists no models. The service runs the agent CLIs from `~/.local/bin`, so link them there if they live elsewhere. If port 4317 is taken, install and start say so and leave the other program alone. Logs are in `~/Library/Logs/Agentflow`; each is emptied when it passes 2 MB, keeping one previous part. Uninstall removes only the login entry.
 
 `Ctrl+]` detaches an Agentflow terminal view and leaves its native process running. Service restart/stop terminates processes that service owns, so detach does not mean restarting the service is safe for an active turn.
 

@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import {
+  parsePublicSettings,
+  parseRouterModels,
   parseTerminalServerMessage,
   record,
   string,
@@ -17,9 +19,15 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { createInterface as lines } from "node:readline";
 import { appHome, exec } from "./store.js";
-import { service } from "./service.js";
+import {
+  explainStatus,
+  installedAgents,
+  service,
+  type StatusFacts,
+  type StatusSpeech,
+} from "./service.js";
 const base = process.env.AGENTFLOW_URL || "http://127.0.0.1:4317";
-async function request(path: string, body?: unknown) {
+async function requestValue(path: string, body?: unknown): Promise<unknown> {
   let token;
   try {
     token = string(
@@ -43,9 +51,38 @@ async function request(path: string, body?: unknown) {
       "Agentflow is offline. Run agentflow service install or agentflow start.",
     );
   }
-  const data = record(await r.json());
-  if (!r.ok) throw Error(string(data.error));
+  const data: unknown = await r.json();
+  if (!r.ok) throw Error(string(record(data).error));
   return data;
+}
+async function request(path: string, body?: unknown) {
+  return record(await requestValue(path, body));
+}
+async function statusFacts(): Promise<StatusFacts> {
+  const facts: StatusFacts = {
+    reachable: false,
+    agents: await installedAgents(),
+  };
+  try {
+    const settings = parsePublicSettings(await requestValue("/settings"));
+    const router = [settings.stt, settings.tts].some(
+      (s) => s.provider === "9router",
+    )
+      ? parseRouterModels(await requestValue("/router/models"))
+      : [];
+    const side = (kind: "stt" | "tts"): StatusSpeech => {
+      const { provider } = settings[kind];
+      const state = router.find((r) => r.kind === kind)?.state;
+      return {
+        provider,
+        configured: settings.configured[provider],
+        ...(provider === "9router" && state ? { router: state } : {}),
+      };
+    };
+    return { ...facts, reachable: true, stt: side("stt"), tts: side("tts") };
+  } catch {
+    return facts;
+  }
 }
 async function textInput(args: string[]) {
   const at = args.indexOf("--text");
@@ -317,6 +354,7 @@ async function main() {
   if (command === "status") {
     console.log(await service("status"));
     console.log("Dashboard: " + base);
+    for (const line of explainStatus(await statusFacts())) console.log(line);
     return;
   }
   if (command === "start") {
@@ -359,7 +397,7 @@ async function main() {
     return;
   }
   console.log(
-    'Agentflow\n  start | open | status\n  run codex|claude [--resume ID]\n  speak [--speed 0.75–2] --text "Hello" (or pipe text through stdin)\n  service install|status|restart|stop|uninstall\n  local-whisper setup|import-model|start|status|stop [--help]\n  local-kokoro setup|start|status|stop [--help]\n  mcp',
+    'Agentflow\n  start | open | status\n  run codex|claude [--resume ID]\n  speak [--speed 0.75–2] --text "Hello" (or pipe text through stdin)\n  service install|start|status|restart|stop|uninstall\n  local-whisper setup|import-model|start|status|stop [--help]\n  local-kokoro setup|start|status|stop [--help]\n  mcp',
   );
 }
 main().catch((e) => {

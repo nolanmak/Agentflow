@@ -28,17 +28,13 @@ import { createInterface } from "node:readline";
 import { EventEmitter } from "node:events";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { exec, load, save, appHome } from "./store.js";
+import { agentBinaries, exec, load, save, appHome } from "./store.js";
 import { failure } from "./speech.js";
 import {
   listSessions,
   getSessionMessages,
   query,
 } from "@anthropic-ai/claude-agent-sdk";
-const binaries = {
-  codex: process.env.AGENTFLOW_CODEX || join(homedir(), ".local/bin/codex"),
-  claude: process.env.AGENTFLOW_CLAUDE || join(homedir(), ".local/bin/claude"),
-};
 export function normalizeCodex(value: unknown): AgentEvent[] {
   const m = object(value),
     p = object(m.params);
@@ -79,10 +75,14 @@ export class Rpc extends EventEmitter {
     super();
     this.next = 0;
     this.pending = new Map();
-    this.child = spawn(binaries.codex, ["app-server", "--listen", "stdio://"], {
-      stdio: ["pipe", "pipe", "pipe"],
-      env: process.env,
-    });
+    this.child = spawn(
+      agentBinaries.codex,
+      ["app-server", "--listen", "stdio://"],
+      {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: process.env,
+      },
+    );
     this.child.stderr.on("data", () => {});
     createInterface({ input: this.child.stdout }).on("line", (line) => {
       let m: RpcMessage;
@@ -450,7 +450,7 @@ export class Agents {
       options: {
         cwd: s.cwd,
         ...(s.id === "new" ? {} : { resume: s.id }),
-        pathToClaudeCodeExecutable: binaries.claude,
+        pathToClaudeCodeExecutable: agentBinaries.claude,
         includePartialMessages: true,
         abortController: controller,
         env,
